@@ -15,7 +15,8 @@ I wanted something simple, safe and personal: no risk, no account to hand over, 
 Languages: English, Français, Deutsch, Italiano, Русский, Español (follows the system language).
 
 - Hover or click the menu bar icon to see details. The menu bar shows the 5h percentage.
-- One Swift file (~250 lines), no dependencies, no Dock icon.
+- Pace: a white tick on each bar marks where you'd be if you spread usage evenly over the window. Bar past the tick = going too fast. Below it, a linear projection: either the % you'll reach at reset, or (in orange) how long until you hit 100% if that comes first.
+- One Swift file (~300 lines), no dependencies, no Dock icon.
 - Refreshes every 5 minutes (and when you open the menu, at most once a minute). Pure AppKit, no SwiftUI, to keep memory and battery use minimal.
 
 ## Prerequisite: Claude Code must be installed
