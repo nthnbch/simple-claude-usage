@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 VERSION="${1:-1.0.0}"
-./build.sh
+VERSION="$VERSION" ./build.sh
 STAGE="build/dmg"; rm -rf "$STAGE"; mkdir -p "$STAGE"
 cp -R build/ClaudeUsage.app "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
