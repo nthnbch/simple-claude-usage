@@ -13,6 +13,8 @@ enum L {
     }
     static var session: String { t("Session · 5h", "Session · 5h", "Sitzung · 5 Std", "Sessione · 5h", "Сессия · 5 ч", "Sesión · 5h") }
     static var week: String { t("Week · 7d", "Semaine · 7j", "Woche · 7 T", "Settimana · 7g", "Неделя · 7 дн", "Semana · 7d") }
+    static var model: String { t("Model: ", "Modèle : ", "Modell: ", "Modello: ", "Модель: ", "Modelo: ") }
+    static var defaultModel: String { t("Default", "Par défaut", "Standard", "Predefinito", "По умолчанию", "Predeterminado") }
     static var loading: String { t("Loading…", "Chargement…", "Lädt…", "Caricamento…", "Загрузка…", "Cargando…") }
     static var refresh: String { t("Refresh", "Actualiser", "Aktualisieren", "Aggiorna", "Обновить", "Actualizar") }
     static var quit: String { t("Quit", "Quitter", "Beenden", "Esci", "Выйти", "Salir") }
@@ -56,7 +58,16 @@ struct Window {
         return .out(min((100 - percent) / ratePerSec, resetsAt.timeIntervalSinceNow))
     }
 }
-struct Usage { let plan: String; let fiveHour: Window?; let sevenDay: Window? }
+struct Usage { let plan: String; let fiveHour: Window?; let sevenDay: Window?; var model: String? = nil }
+
+/// Default model chosen in Claude Code (`"model"` in ~/.claude/settings.json), nil if not set.
+func readDefaultModel() -> String? {
+    let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/settings.json")
+    guard let data = try? Data(contentsOf: url),
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let m = json["model"] as? String, !m.isEmpty else { return nil }
+    return m
+}
 
 enum UsageError: Error {
     case noCredentials, expired, network
@@ -110,7 +121,7 @@ func fetchUsage() async throws -> Usage {
     if http.statusCode == 401 || http.statusCode == 403 { throw UsageError.expired }
     guard http.statusCode == 200,
           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw UsageError.network }
-    return Usage(plan: c.plan.capitalized, fiveHour: parseWindow(json["five_hour"], length: 5 * 3600), sevenDay: parseWindow(json["seven_day"], length: 7 * 86400))
+    return Usage(plan: c.plan.capitalized, fiveHour: parseWindow(json["five_hour"], length: 5 * 3600), sevenDay: parseWindow(json["seven_day"], length: 7 * 86400), model: readDefaultModel())
 }
 
 // MARK: - UI (pure AppKit)
@@ -178,6 +189,7 @@ final class RowView: NSStackView {
 
 final class PanelView: NSStackView {
     let plan = label(10, .medium), five = RowView(title: L.session), week = RowView(title: L.week)
+    let model = label(10, color: .secondaryLabelColor)
     let status = label(11, color: .secondaryLabelColor)
     init() {
         super.init(frame: .zero)
@@ -189,7 +201,7 @@ final class PanelView: NSStackView {
         status.maximumNumberOfLines = 3
         status.preferredMaxLayoutWidth = 218
         status.lineBreakMode = .byWordWrapping
-        for v in [head, five, week, status] { addArrangedSubview(v) }
+        for v in [head, five, week, model, status] { addArrangedSubview(v) }
         head.widthAnchor.constraint(equalToConstant: 218).isActive = true
         render(nil, nil)
     }
@@ -199,6 +211,8 @@ final class PanelView: NSStackView {
         plan.isHidden = u == nil
         five.isHidden = u == nil; week.isHidden = u == nil
         five.set(u?.fiveHour); week.set(u?.sevenDay)
+        model.stringValue = L.model + (u?.model.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? L.defaultModel)
+        model.isHidden = u == nil
         status.stringValue = e?.message ?? (u == nil ? L.loading : "")
         status.textColor = e == nil ? .secondaryLabelColor : .systemRed
         status.isHidden = status.stringValue.isEmpty
@@ -274,7 +288,7 @@ MainActor.assumeIsolated {
     _ = NSApplication.shared
     let panel = PanelView()
     let soon = Date().addingTimeInterval(2 * 3600 + 14 * 60), later = Date().addingTimeInterval(3 * 86400 + 5 * 3600)
-    panel.render(Usage(plan: "Max", fiveHour: Window(percent: 62, resetsAt: soon, length: 5 * 3600), sevenDay: Window(percent: 18, resetsAt: later, length: 7 * 86400)), nil)
+    panel.render(Usage(plan: "Max", fiveHour: Window(percent: 62, resetsAt: soon, length: 5 * 3600), sevenDay: Window(percent: 18, resetsAt: later, length: 7 * 86400), model: "opus"), nil)
     panel.setFrameSize(panel.fittingSize)
     let pad: CGFloat = 20, size = NSSize(width: panel.frame.width + pad * 2, height: panel.frame.height + pad * 2)
     let win = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
