@@ -70,12 +70,12 @@ func readDefaultModel() -> String? {
 }
 
 enum UsageError: Error {
-    case noCredentials, expired, network
+    case noCredentials, expired, network, rateLimited(TimeInterval)
     var message: String {
         switch self {
         case .noCredentials: return L.noCreds
         case .expired: return L.expired
-        case .network: return L.network
+        case .network, .rateLimited: return L.network
         }
     }
 }
@@ -119,6 +119,10 @@ func fetchUsage() async throws -> Usage {
     guard let (data, resp) = try? await URLSession.shared.data(for: req),
           let http = resp as? HTTPURLResponse else { throw UsageError.network }
     if http.statusCode == 401 || http.statusCode == 403 { throw UsageError.expired }
+    if http.statusCode == 429 {
+        let wait = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) ?? 0
+        throw UsageError.rateLimited(min(max(wait, 300), 3600))
+    }
     guard http.statusCode == 200,
           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw UsageError.network }
     return Usage(plan: c.plan.capitalized, fiveHour: parseWindow(json["five_hour"], length: 5 * 3600), sevenDay: parseWindow(json["seven_day"], length: 7 * 86400), model: readDefaultModel())
@@ -228,6 +232,7 @@ final class PanelView: NSStackView {
     var timer: Timer?
     var menuOpen = false
     var lastFetch = Date.distantPast
+    var pausedUntil = Date.distantPast // set when the API rate-limits us
     var usage: Usage?
     var error: UsageError?
 
@@ -249,20 +254,26 @@ final class PanelView: NSStackView {
             b.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
         }
         refresh()
-        // every 5 minutes, with 30 s tolerance so macOS can coalesce wake-ups
-        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+        // every minute, with 10 s tolerance so macOS can coalesce wake-ups
+        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.autoRefresh() }
         }
-        timer?.tolerance = 30
+        timer?.tolerance = 10
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(autoRefresh), name: NSWorkspace.didWakeNotification, object: nil)
     }
 
     @objc func mouseEntered(with e: NSEvent) { if !menuOpen { item.button?.performClick(nil) } }
     @objc func forceRefresh() { refresh() }
+    @objc func autoRefresh() { if Date() >= pausedUntil { refresh() } }
 
     func refresh() {
         lastFetch = Date()
         Task {
             do { usage = try await fetchUsage(); error = nil }
+            catch UsageError.rateLimited(let wait) {
+                pausedUntil = Date().addingTimeInterval(wait)
+                error = usage == nil ? .network : nil // keep showing the last known value
+            }
             catch { self.error = (error as? UsageError) ?? .network }
             update()
         }
@@ -270,7 +281,7 @@ final class PanelView: NSStackView {
 
     func menuWillOpen(_ m: NSMenu) {
         menuOpen = true
-        if Date().timeIntervalSince(lastFetch) > 60 { refresh() }
+        if Date().timeIntervalSince(lastFetch) > 15 { autoRefresh() }
     }
     func menuDidClose(_ m: NSMenu) { menuOpen = false }
 
